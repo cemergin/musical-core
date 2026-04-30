@@ -33,6 +33,13 @@ export {
   channelAddress,
   channelSubAddress,
   masterAddress,
+  makeSequencer,
+  useMetronome,
+  parseTimeSigDenom,
+  stepToNaturalBpm,
+  naturalToStepBpm,
+  stepSecondsAt,
+  barSecondsAt,
 } from './audio';
 
 export {

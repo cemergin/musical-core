@@ -238,3 +238,67 @@ table.scan th {
 }
 .led.on { background: #4f8; }
 .led.warn { background: #fc6; }
+
+/* SequencerPanel grids — DrumGrid + PianoRoll share these styles. */
+.seq-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.seq-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.seq-row.accidental {
+  opacity: 0.78;
+}
+.seq-row-label {
+  width: 130px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.seq-row-name {
+  display: inline-block;
+  width: 50px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.seq-row-cells {
+  display: grid;
+  grid-template-columns: repeat(var(--steps, 16), 1fr);
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.seq-cell {
+  background: var(--bg-sunk);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  height: 26px;
+  padding: 0;
+  cursor: pointer;
+  transition: background 60ms;
+}
+.seq-cell.beat {
+  border-color: #444;
+  background: #161616;
+}
+.seq-cell:hover {
+  border-color: var(--accent);
+}
+.seq-cell.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.seq-cell.playhead {
+  outline: 2px solid #fc8e3c;
+  outline-offset: -1px;
+}
+.seq-cell.on.playhead {
+  background: #ffb066;
+}

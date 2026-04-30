@@ -2,15 +2,20 @@
 // See ~/lab/musical-core/CONTRIBUTING.md for sync policy.
 //
 // Audio core barrel — re-exports the framework-free control plane
-// (events/router/audio-graph), shared low-level helpers, and the
-// master-bus FX modules. Consumers import:
+// (events/router/audio-graph), shared low-level helpers, the
+// master-bus FX modules, the generic sequencer + tempo math, the
+// React metronome hook, and the basic synth voice catalog.
 //
-//   import { makeEventBus, makeRouter, gain, createReverb } from 'musical-core/audio';
-//
-// or pick deeper subpaths if they only need one piece.
+//   import { makeEventBus, makeRouter, gain, createReverb,
+//            makeSequencer, useMetronome,
+//            triggerKick, triggerSine } from 'musical-core/audio';
 
 export * from './events';
 export * from './router';
 export * from './audio-graph';
 export * from './effects';
+export * from './sequencer';
+export * from './tempo';
+export * from './use-metronome';
 export * as machines from './machines/shared';
+export * as voices from './voices';

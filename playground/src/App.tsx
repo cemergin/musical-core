@@ -1,4 +1,4 @@
-// App — tabbed shell for the six panels.
+// App — tabbed shell for the playground panels.
 
 import { useState } from 'react';
 import { lib } from 'musical-core';
@@ -7,25 +7,27 @@ import { AudioPanel } from './panels/AudioPanel';
 import { EffectsPanel } from './panels/EffectsPanel';
 import { MidiPanel } from './panels/MidiPanel';
 import { PitchPanel } from './panels/PitchPanel';
+import { SequencerPanel } from './panels/SequencerPanel';
 import { StoragePanel } from './panels/StoragePanel';
 import { UrlStatePanel } from './panels/UrlStatePanel';
 
-type TabKey = 'audio' | 'effects' | 'midi' | 'pitch' | 'storage' | 'urlstate';
+type TabKey = 'sequencer' | 'audio' | 'effects' | 'midi' | 'pitch' | 'storage' | 'urlstate';
 
 const TABS: { key: TabKey; label: string }[] = [
-  { key: 'audio',    label: 'Audio' },
-  { key: 'effects',  label: 'Effects' },
-  { key: 'midi',     label: 'MIDI' },
-  { key: 'pitch',    label: 'Pitch' },
-  { key: 'storage',  label: 'Storage' },
-  { key: 'urlstate', label: 'URL state' },
+  { key: 'sequencer', label: 'Sequencer' },
+  { key: 'audio',     label: 'Audio' },
+  { key: 'effects',   label: 'Effects' },
+  { key: 'midi',      label: 'MIDI' },
+  { key: 'pitch',     label: 'Pitch' },
+  { key: 'storage',   label: 'Storage' },
+  { key: 'urlstate',  label: 'URL state' },
 ];
 
 // Set the log prefix once.
 lib.setLogPrefix('playground');
 
 export function App() {
-  const [tab, setTab] = useState<TabKey>('audio');
+  const [tab, setTab] = useState<TabKey>('sequencer');
   const { state } = useAudioContext();
 
   return (
@@ -57,12 +59,13 @@ export function App() {
         ))}
       </div>
 
-      {tab === 'audio'    && <AudioPanel />}
-      {tab === 'effects'  && <EffectsPanel />}
-      {tab === 'midi'     && <MidiPanel />}
-      {tab === 'pitch'    && <PitchPanel />}
-      {tab === 'storage'  && <StoragePanel />}
-      {tab === 'urlstate' && <UrlStatePanel />}
+      {tab === 'sequencer' && <SequencerPanel />}
+      {tab === 'audio'     && <AudioPanel />}
+      {tab === 'effects'   && <EffectsPanel />}
+      {tab === 'midi'      && <MidiPanel />}
+      {tab === 'pitch'     && <PitchPanel />}
+      {tab === 'storage'   && <StoragePanel />}
+      {tab === 'urlstate'  && <UrlStatePanel />}
     </div>
   );
 }
