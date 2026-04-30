@@ -1,0 +1,25 @@
+{
+  "name": "musical-core-playground",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive dev playground for exercising and visualizing musical-core's exports.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "musical-core": "file:..",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "dexie": "^4.4.2"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.9"
+  }
+}

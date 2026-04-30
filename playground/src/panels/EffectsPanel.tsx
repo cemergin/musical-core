@@ -1,0 +1,247 @@
+// EffectsPanel — exercise musical-core's master-bus FX modules.
+//
+// Wires source → reverb → delay → filter → overdrive → bitcrush →
+// destination, with each effect bypassable independently. Each FX
+// gets a card that auto-generates sliders from its `params` schema
+// (so adding a param to an effect adds a slider here for free).
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { audio } from 'musical-core';
+
+type ControllableModule = audio.ControllableModule;
+type ParamSpec = audio.ParamSpec;
+const { createBitcrush, createDelayFx, createFilter, createOverdrive, createReverb } = audio;
+import { useAudioContext } from '../audio-context';
+import {
+  drawOscilloscope,
+  makeSpectrumDrawer,
+  useAnalyserCanvas,
+} from '../use-analyser';
+
+type FxKey = 'reverb' | 'delay' | 'filter' | 'overdrive' | 'bitcrush';
+
+interface FxEntry {
+  key: FxKey;
+  label: string;
+  module: ControllableModule;
+  bypass: boolean;
+}
+
+type Source = 'silent' | 'noise' | 'sine';
+
+function makePinkNoise(ctx: AudioContext): AudioBufferSourceNode {
+  // 2-second pink-ish noise via a simple Voss approximation.
+  const length = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let b0 = 0, b1 = 0, b2 = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99765 * b0 + white * 0.0990460;
+    b1 = 0.96300 * b1 + white * 0.2965164;
+    b2 = 0.57000 * b2 + white * 1.0526913;
+    data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.15;
+  }
+  const node = ctx.createBufferSource();
+  node.buffer = buf;
+  node.loop = true;
+  return node;
+}
+
+export function EffectsPanel() {
+  const { ctx } = useAudioContext();
+  const [source, setSource] = useState<Source>('silent');
+
+  const analyser = useMemo(() => {
+    const a = ctx.createAnalyser();
+    a.fftSize = 2048;
+    a.smoothingTimeConstant = 0.6;
+    return a;
+  }, [ctx]);
+
+  const sourceGain = useMemo(() => {
+    const g = ctx.createGain();
+    g.gain.value = 0.5;
+    return g;
+  }, [ctx]);
+
+  // Construct the FX chain once per ctx. Bypass is implemented by a
+  // per-fx wet/dry split: when bypass=true, route around the module's
+  // input. Simpler to just rebuild connections on bypass change.
+  const fx = useMemo<FxEntry[]>(() => [
+    { key: 'reverb',    label: 'Reverb',    module: createReverb(ctx),    bypass: true },
+    { key: 'delay',     label: 'Delay',     module: createDelayFx(ctx),   bypass: true },
+    { key: 'filter',    label: 'Filter',    module: createFilter(ctx),    bypass: true },
+    { key: 'overdrive', label: 'Overdrive', module: createOverdrive(ctx), bypass: true },
+    { key: 'bitcrush',  label: 'Bitcrush',  module: createBitcrush(ctx),  bypass: true },
+  ], [ctx]);
+
+  const [bypass, setBypass] = useState<Record<FxKey, boolean>>(() => ({
+    reverb: true, delay: true, filter: true, overdrive: true, bitcrush: true,
+  }));
+
+  // Re-wire on bypass change. We always feed `sourceGain` into the
+  // first non-bypassed module's input, then chain through the rest.
+  useEffect(() => {
+    try { sourceGain.disconnect(); } catch { /* idempotent */ }
+    for (const e of fx) {
+      try { e.module.input?.disconnect(); } catch { /* idempotent */ }
+      try { e.module.output?.disconnect(); } catch { /* idempotent */ }
+    }
+    let upstream: AudioNode = sourceGain;
+    for (const e of fx) {
+      if (bypass[e.key]) continue;
+      if (e.module.input && e.module.output) {
+        upstream.connect(e.module.input);
+        upstream = e.module.output;
+      }
+    }
+    upstream.connect(analyser).connect(ctx.destination);
+    return () => {
+      try { sourceGain.disconnect(); } catch { /* idempotent */ }
+      for (const e of fx) {
+        try { e.module.input?.disconnect(); } catch { /* idempotent */ }
+        try { e.module.output?.disconnect(); } catch { /* idempotent */ }
+      }
+    };
+  }, [bypass, fx, sourceGain, analyser, ctx]);
+
+  // Source plumbing: keep a ref so we can stop/disconnect.
+  const sourceRef = useRef<{ stop?: () => void; node: AudioNode } | null>(null);
+  useEffect(() => {
+    if (sourceRef.current) {
+      try { sourceRef.current.stop?.(); } catch { /* already stopped */ }
+      try { sourceRef.current.node.disconnect(); } catch { /* idempotent */ }
+      sourceRef.current = null;
+    }
+    if (source === 'silent') return;
+    if (source === 'noise') {
+      const n = makePinkNoise(ctx);
+      n.connect(sourceGain);
+      n.start();
+      sourceRef.current = { stop: () => n.stop(), node: n };
+    } else {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = 220;
+      o.connect(sourceGain);
+      o.start();
+      sourceRef.current = { stop: () => o.stop(), node: o };
+    }
+  }, [source, ctx, sourceGain]);
+
+  const oscCanvasRef = useAnalyserCanvas(analyser, drawOscilloscope);
+  const specDrawer = useMemo(() => makeSpectrumDrawer(ctx.sampleRate), [ctx.sampleRate]);
+  const specCanvasRef = useAnalyserCanvas(analyser, specDrawer);
+
+  return (
+    <div className="panel">
+      <h2>EffectsPanel — chain musical-core's master FX</h2>
+      <p className="kv">
+        Source → reverb → delay → filter → overdrive → bitcrush → destination.
+        Toggle bypass on each card; sliders auto-derive from each FX's <code>params</code>.
+      </p>
+
+      <h3>Source</h3>
+      <div className="row">
+        {(['silent', 'noise', 'sine'] as const).map((s) => (
+          <button key={s} type="button" aria-pressed={source === s}
+            onClick={() => setSource(s)}>
+            {s === 'silent' ? 'silent' : s === 'noise' ? 'pink noise' : 'sine 220'}
+          </button>
+        ))}
+      </div>
+
+      <h3>FX chain</h3>
+      {fx.map((e) => (
+        <FxCard
+          key={e.key}
+          label={e.label}
+          module={e.module}
+          bypassed={bypass[e.key]}
+          onBypass={(b) => setBypass((prev) => ({ ...prev, [e.key]: b }))}
+        />
+      ))}
+
+      <h3>Oscilloscope</h3>
+      <canvas ref={oscCanvasRef} style={{ height: 120 }} />
+
+      <h3>Spectrum</h3>
+      <canvas ref={specCanvasRef} style={{ height: 160 }} />
+    </div>
+  );
+}
+
+interface FxCardProps {
+  label: string;
+  module: ControllableModule;
+  bypassed: boolean;
+  onBypass: (b: boolean) => void;
+}
+
+function FxCard({ label, module, bypassed, onBypass }: FxCardProps) {
+  const initial = useMemo(() => {
+    const out: Record<string, number | string> = {};
+    for (const p of module.params) out[p.name] = p.default;
+    return out;
+  }, [module.params]);
+  const [values, setValues] = useState<Record<string, number | string>>(initial);
+
+  const setParam = (p: ParamSpec, raw: string) => {
+    const value = p.kind === 'discrete' ? raw : Number(raw);
+    setValues((prev) => ({ ...prev, [p.name]: value }));
+    module.set(p.name, value);
+  };
+
+  return (
+    <div className="fx-card">
+      <header>
+        <h4>{label} {bypassed && <span className="kv">(bypassed)</span>}</h4>
+        <label>
+          <input type="checkbox" checked={!bypassed}
+            onChange={(e) => onBypass(!e.target.checked)} />
+          enabled
+        </label>
+      </header>
+      <div className="row">
+        {module.params.map((p) => (
+          <ParamControl key={p.name} param={p} value={values[p.name]}
+            onChange={(raw) => setParam(p, raw)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface ParamControlProps {
+  param: ParamSpec;
+  value: number | string;
+  onChange: (raw: string) => void;
+}
+
+function ParamControl({ param, value, onChange }: ParamControlProps) {
+  if (param.kind === 'discrete' && param.options) {
+    return (
+      <label>
+        {param.name}
+        <select value={String(value)} onChange={(e) => onChange(e.target.value)}>
+          {param.options.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  const min = param.min ?? 0;
+  const max = param.max ?? 1;
+  const step = param.kind === 'structural' ? 1 : (max - min) / 200;
+  return (
+    <label>
+      {param.name}
+      <input type="range" min={min} max={max} step={step}
+        value={Number(value)} onChange={(e) => onChange(e.target.value)}
+        style={{ width: 120 }} />
+      <span className="kv"><strong>{Number(value).toFixed(2)}{param.unit ?? ''}</strong></span>
+    </label>
+  );
+}

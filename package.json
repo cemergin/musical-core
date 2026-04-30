@@ -8,6 +8,7 @@
   "author": "Cem Ergin",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "workspaces": ["playground"],
   "scripts": {},
   "dependencies": {
     "dexie": "^4.4.2",
