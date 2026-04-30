@@ -1,9 +1,23 @@
 // EffectsPanel — exercise musical-core's master-bus FX modules.
 //
-// Wires source → reverb → delay → filter → overdrive → bitcrush →
-// destination, with each effect bypassable independently. Each FX
-// gets a card that auto-generates sliders from its `params` schema
-// (so adding a param to an effect adds a slider here for free).
+// Topology (matches BeatForge's intended use of these modules):
+//
+//   source → sourceGain →
+//     [insert chain: filter? → overdrive? → bitcrush?] → postChain
+//   postChain →
+//     ├── direct (always) ───────────────────────────────────→ masterMix
+//     ├── reverbSend (when enabled) → reverb.in → reverb.out → masterMix
+//     └── delaySend  (when enabled) → delay.in  → delay.out  → masterMix
+//   masterMix → analyser → destination
+//
+// Why split: reverb and delay are *send* effects in BeatForge —
+// their `output` is the wet bus only (no internal dry). Putting them
+// in a series chain produces only the wet signal, often inaudible at
+// default wet levels. Filter / overdrive / bitcrush have proper
+// internal dry/wet mixing and work as inserts.
+//
+// Auto-resumes the AudioContext on first non-silent source selection
+// so the user doesn't have to hunt for the header Resume button.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { audio } from 'musical-core';
@@ -11,20 +25,24 @@ import { audio } from 'musical-core';
 type ControllableModule = audio.ControllableModule;
 type ParamSpec = audio.ParamSpec;
 const { createBitcrush, createDelayFx, createFilter, createOverdrive, createReverb } = audio;
-import { useAudioContext } from '../audio-context';
+import { resumeAudioContext, useAudioContext } from '../audio-context';
 import {
   drawOscilloscope,
   makeSpectrumDrawer,
   useAnalyserCanvas,
 } from '../use-analyser';
 
-type FxKey = 'reverb' | 'delay' | 'filter' | 'overdrive' | 'bitcrush';
+type InsertKey = 'filter' | 'overdrive' | 'bitcrush';
+type SendKey = 'reverb' | 'delay';
+type FxKey = InsertKey | SendKey;
+
+const INSERT_ORDER: InsertKey[] = ['filter', 'overdrive', 'bitcrush'];
+const SEND_KEYS: SendKey[] = ['reverb', 'delay'];
 
 interface FxEntry {
   key: FxKey;
   label: string;
   module: ControllableModule;
-  bypass: boolean;
 }
 
 type Source = 'silent' | 'noise' | 'sine';
@@ -65,48 +83,70 @@ export function EffectsPanel() {
     return g;
   }, [ctx]);
 
-  // Construct the FX chain once per ctx. Bypass is implemented by a
-  // per-fx wet/dry split: when bypass=true, route around the module's
-  // input. Simpler to just rebuild connections on bypass change.
-  const fx = useMemo<FxEntry[]>(() => [
-    { key: 'reverb',    label: 'Reverb',    module: createReverb(ctx),    bypass: true },
-    { key: 'delay',     label: 'Delay',     module: createDelayFx(ctx),   bypass: true },
-    { key: 'filter',    label: 'Filter',    module: createFilter(ctx),    bypass: true },
-    { key: 'overdrive', label: 'Overdrive', module: createOverdrive(ctx), bypass: true },
-    { key: 'bitcrush',  label: 'Bitcrush',  module: createBitcrush(ctx),  bypass: true },
-  ], [ctx]);
+  const masterMix = useMemo(() => {
+    const g = ctx.createGain();
+    g.gain.value = 1.0;
+    return g;
+  }, [ctx]);
+
+  // FX modules built once per ctx.
+  const fx = useMemo<Record<FxKey, FxEntry>>(() => ({
+    filter:    { key: 'filter',    label: 'Filter',    module: createFilter(ctx) },
+    overdrive: { key: 'overdrive', label: 'Overdrive', module: createOverdrive(ctx) },
+    bitcrush:  { key: 'bitcrush',  label: 'Bitcrush',  module: createBitcrush(ctx) },
+    reverb:    { key: 'reverb',    label: 'Reverb (send)', module: createReverb(ctx) },
+    delay:     { key: 'delay',     label: 'Delay (send)',  module: createDelayFx(ctx) },
+  }), [ctx]);
 
   const [bypass, setBypass] = useState<Record<FxKey, boolean>>(() => ({
-    reverb: true, delay: true, filter: true, overdrive: true, bitcrush: true,
+    filter: true, overdrive: true, bitcrush: true, reverb: true, delay: true,
   }));
 
-  // Re-wire on bypass change. We always feed `sourceGain` into the
-  // first non-bypassed module's input, then chain through the rest.
+  // Re-wire on bypass change. Always disconnect everything first;
+  // rebuild the topology from scratch. Cheap, deterministic.
   useEffect(() => {
-    try { sourceGain.disconnect(); } catch { /* idempotent */ }
-    for (const e of fx) {
-      try { e.module.input?.disconnect(); } catch { /* idempotent */ }
-      try { e.module.output?.disconnect(); } catch { /* idempotent */ }
-    }
-    let upstream: AudioNode = sourceGain;
-    for (const e of fx) {
-      if (bypass[e.key]) continue;
-      if (e.module.input && e.module.output) {
-        upstream.connect(e.module.input);
-        upstream = e.module.output;
-      }
-    }
-    upstream.connect(analyser).connect(ctx.destination);
-    return () => {
+    const disconnectAll = () => {
       try { sourceGain.disconnect(); } catch { /* idempotent */ }
-      for (const e of fx) {
-        try { e.module.input?.disconnect(); } catch { /* idempotent */ }
-        try { e.module.output?.disconnect(); } catch { /* idempotent */ }
+      try { masterMix.disconnect(); } catch { /* idempotent */ }
+      for (const key of [...INSERT_ORDER, ...SEND_KEYS] as FxKey[]) {
+        try { fx[key].module.input?.disconnect(); } catch { /* idempotent */ }
+        try { fx[key].module.output?.disconnect(); } catch { /* idempotent */ }
       }
     };
-  }, [bypass, fx, sourceGain, analyser, ctx]);
 
-  // Source plumbing: keep a ref so we can stop/disconnect.
+    disconnectAll();
+
+    // Build the insert chain. `postChain` is the node downstream of
+    // every enabled insert; sends and the dry path tap from here.
+    let postChain: AudioNode = sourceGain;
+    for (const key of INSERT_ORDER) {
+      if (bypass[key]) continue;
+      const m = fx[key].module;
+      if (m.input && m.output) {
+        postChain.connect(m.input);
+        postChain = m.output;
+      }
+    }
+
+    // Always: direct (dry) tap from postChain to masterMix.
+    postChain.connect(masterMix);
+
+    // Sends: parallel taps that contribute additively when enabled.
+    for (const key of SEND_KEYS) {
+      if (bypass[key]) continue;
+      const m = fx[key].module;
+      if (m.input && m.output) {
+        postChain.connect(m.input);
+        m.output.connect(masterMix);
+      }
+    }
+
+    masterMix.connect(analyser).connect(ctx.destination);
+
+    return disconnectAll;
+  }, [bypass, fx, sourceGain, masterMix, analyser, ctx]);
+
+  // Source plumbing: keep a ref so we can stop/disconnect cleanly.
   const sourceRef = useRef<{ stop?: () => void; node: AudioNode } | null>(null);
   useEffect(() => {
     if (sourceRef.current) {
@@ -115,6 +155,11 @@ export function EffectsPanel() {
       sourceRef.current = null;
     }
     if (source === 'silent') return;
+
+    // User gesture proxy — clicking a source button counts as one,
+    // so resume the AudioContext if it was suspended.
+    void resumeAudioContext();
+
     if (source === 'noise') {
       const n = makePinkNoise(ctx);
       n.connect(sourceGain);
@@ -138,8 +183,9 @@ export function EffectsPanel() {
     <div className="panel">
       <h2>EffectsPanel — chain musical-core's master FX</h2>
       <p className="kv">
-        Source → reverb → delay → filter → overdrive → bitcrush → destination.
-        Toggle bypass on each card; sliders auto-derive from each FX's <code>params</code>.
+        <strong>Inserts</strong> (filter → overdrive → bitcrush) chain in series; each has its own dry/wet mix.{' '}
+        <strong>Sends</strong> (reverb, delay) tap in parallel and sum back into master, so you always hear the dry signal plus their tail.
+        Picking a source auto-resumes the AudioContext.
       </p>
 
       <h3>Source</h3>
@@ -152,14 +198,25 @@ export function EffectsPanel() {
         ))}
       </div>
 
-      <h3>FX chain</h3>
-      {fx.map((e) => (
+      <h3>Insert chain</h3>
+      {INSERT_ORDER.map((key) => (
         <FxCard
-          key={e.key}
-          label={e.label}
-          module={e.module}
-          bypassed={bypass[e.key]}
-          onBypass={(b) => setBypass((prev) => ({ ...prev, [e.key]: b }))}
+          key={key}
+          label={fx[key].label}
+          module={fx[key].module}
+          bypassed={bypass[key]}
+          onBypass={(b) => setBypass((prev) => ({ ...prev, [key]: b }))}
+        />
+      ))}
+
+      <h3>Sends</h3>
+      {SEND_KEYS.map((key) => (
+        <FxCard
+          key={key}
+          label={fx[key].label}
+          module={fx[key].module}
+          bypassed={bypass[key]}
+          onBypass={(b) => setBypass((prev) => ({ ...prev, [key]: b }))}
         />
       ))}
 

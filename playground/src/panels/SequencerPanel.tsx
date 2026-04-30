@@ -14,7 +14,7 @@
 // immediately on Play so the panel demos itself.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { audio } from 'musical-core';
+import { audio, naturalToStepBpm } from 'musical-core';
 import { useSequencer, useSequencerNodes } from './sequencer/use-sequencer';
 import { DrumGrid } from './sequencer/DrumGrid';
 import { PianoRoll, rowToNote, midiToHz } from './sequencer/PianoRoll';
@@ -97,7 +97,7 @@ export function SequencerPanel() {
 
     return {
       steps: STEPS,
-      bpm: audio.naturalToStepBpm(bpm, 16, 4),
+      bpm: naturalToStepBpm(bpm, 16, 4),
       stepUnit: 16,
       swing: 0.5,
       tracks,
