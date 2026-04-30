@@ -25,6 +25,7 @@ import { audio } from 'musical-core';
 type ControllableModule = audio.ControllableModule;
 type ParamSpec = audio.ParamSpec;
 const { createBitcrush, createDelayFx, createFilter, createOverdrive, createReverb } = audio;
+const { triggerKick, triggerSnare, triggerHatClosed } = audio.voices;
 import { resumeAudioContext, useAudioContext } from '../audio-context';
 import {
   drawOscilloscope,
@@ -46,6 +47,25 @@ interface FxEntry {
 }
 
 type Source = 'silent' | 'noise' | 'sine';
+
+/** A short noise-burst click — the ideal test signal for hearing
+ *  delay taps and reverb tails because it's gone before the wet
+ *  return, so the wet signal never overlaps the dry. */
+function triggerTick(ctx: AudioContext, destination: AudioNode): void {
+  const t = ctx.currentTime;
+  const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.01), ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.001, t);
+  env.gain.exponentialRampToValueAtTime(0.6, t + 0.001);
+  env.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+  src.connect(env).connect(destination);
+  src.start(t);
+  src.stop(t + 0.05);
+}
 
 function makePinkNoise(ctx: AudioContext): AudioBufferSourceNode {
   // 2-second pink-ish noise via a simple Voss approximation.
@@ -102,14 +122,18 @@ export function EffectsPanel() {
     filter: true, overdrive: true, bitcrush: true, reverb: true, delay: true,
   }));
 
-  // Re-wire on bypass change. Always disconnect everything first;
-  // rebuild the topology from scratch. Cheap, deterministic.
+  // Re-wire on bypass change. Disconnect only the EXTERNAL edges we
+  // wired ourselves; never call `disconnect()` on each module's input
+  // node — that would also sever the module's internal wiring (e.g.
+  // reverb's `inG.connect(conv)` is set up in the constructor and is
+  // an outgoing edge of `inG`). Likewise we disconnect each module's
+  // output to drop our wires into masterMix without touching its
+  // internal incoming edges.
   useEffect(() => {
     const disconnectAll = () => {
       try { sourceGain.disconnect(); } catch { /* idempotent */ }
       try { masterMix.disconnect(); } catch { /* idempotent */ }
       for (const key of [...INSERT_ORDER, ...SEND_KEYS] as FxKey[]) {
-        try { fx[key].module.input?.disconnect(); } catch { /* idempotent */ }
         try { fx[key].module.output?.disconnect(); } catch { /* idempotent */ }
       }
     };
@@ -196,6 +220,30 @@ export function EffectsPanel() {
             {s === 'silent' ? 'silent' : s === 'noise' ? 'pink noise' : 'sine 220'}
           </button>
         ))}
+      </div>
+
+      <h3>Impulses</h3>
+      <p className="kv">
+        One-shot triggers — best for hearing delay taps and reverb tails.
+        Set continuous source to <em>silent</em>, enable a send, and fire.
+      </p>
+      <div className="row">
+        <button type="button" onClick={() => {
+          void resumeAudioContext();
+          triggerTick(ctx, sourceGain);
+        }}>tick</button>
+        <button type="button" onClick={() => {
+          void resumeAudioContext();
+          triggerKick({ audioContext: ctx, destination: sourceGain, velocity: 1 });
+        }}>kick</button>
+        <button type="button" onClick={() => {
+          void resumeAudioContext();
+          triggerSnare({ audioContext: ctx, destination: sourceGain, velocity: 1 });
+        }}>snare</button>
+        <button type="button" onClick={() => {
+          void resumeAudioContext();
+          triggerHatClosed({ audioContext: ctx, destination: sourceGain, velocity: 1 });
+        }}>hat</button>
       </div>
 
       <h3>Insert chain</h3>
