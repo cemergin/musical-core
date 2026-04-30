@@ -1,0 +1,21 @@
+{
+  "_comment": "Forked from beatforge@86c1b88c92fdd86ac40ee1e1ee88fa3f08765ca2 — TEMPLATE; copy to public/manifest.webmanifest and customise. See ~/lab/musical-core/CONTRIBUTING.md for sync policy.",
+  "name": "Your App",
+  "short_name": "App",
+  "description": "Browser-based music app. Customise this description.",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#e17055",
+  "background_color": "#f6f2eb",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["music", "education", "productivity"]
+}

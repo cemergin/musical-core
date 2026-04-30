@@ -1,0 +1,62 @@
+// Forked from beatforge@86c1b88c92fdd86ac40ee1e1ee88fa3f08765ca2
+// See ~/lab/musical-core/CONTRIBUTING.md for sync policy.
+//
+// TEMPLATE — copy this file into your consuming app's repo root as
+// `vite.config.ts` and customise. The `.template` extension keeps
+// musical-core's TypeScript build from including it.
+//
+// What to change before shipping:
+//   1. `base` — set to your repo's GitHub Pages path (e.g.
+//      `'/makam_studio/'`) or `'/'` for root-domain hosting.
+//   2. `manifest: false` — keeps the plugin from injecting a manifest;
+//      yours lives in `public/manifest.webmanifest`.
+//   3. Workbox `globPatterns` / `runtimeCaching` — adjust if you have
+//      remote fonts or other runtime fetches.
+
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+
+// GitHub Pages deploy at /<repo>/; base is '/' in dev.
+// PWA: precache everything, offline-first.
+export default defineConfig(({ command }) => ({
+  plugins: [
+    react(),
+    VitePWA({
+      // autoUpdate — skipWaiting + clientsClaim so new SWs take over on
+      // next visit. Earlier 'prompt' meant users had to see + click a
+      // toast; too easy for a stale SW to hold on silently.
+      registerType: 'autoUpdate',
+      // The manifest file already lives in public/; let the plugin inject the
+      // correct <link rel="manifest"> for us at build time.
+      manifest: false,
+      workbox: {
+        // Precache everything the build emits — no runtime fetches in v1.
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,webmanifest}'],
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\//,
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'google-fonts-css' },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-webfonts',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
+        ],
+      },
+      includeAssets: ['icons/icon.svg', 'manifest.webmanifest'],
+      devOptions: {
+        // Keep dev frictionless — no SW in dev.
+        enabled: false,
+      },
+    }),
+  ],
+  // CHANGE ME: set to your GitHub Pages repo path or '/' for root-domain.
+  base: command === 'build' ? '/your-app/' : '/',
+  server: { port: 5173 },
+}));
